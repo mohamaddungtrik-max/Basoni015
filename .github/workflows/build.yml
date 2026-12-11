@@ -1,0 +1,154 @@
+name: DBX Android Build Diagnostic v3
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize report
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p diagnostics out
+          {
+            echo 'DBX Android Build Diagnostic v3'
+            echo "UTC: $(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo "Repository: $GITHUB_REPOSITORY"
+            echo "Commit: $GITHUB_SHA"
+            echo "Runner: $RUNNER_OS"
+          } | tee diagnostics/report.txt
+
+      - name: Set up Java 17
+        id: java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.5
+        id: gradle_setup
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+
+      - name: Locate project and build with detailed log
+        id: build
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          LOG="$GITHUB_WORKSPACE/diagnostics/build.log"
+          exec > >(tee -a "$LOG") 2>&1
+          STATUS=0
+          PROJECT_DIR=''
+
+          echo '=== JAVA ==='
+          if command -v java >/dev/null 2>&1; then
+            java -version
+          else
+            echo 'ERROR: Java command not found.'
+            STATUS=1
+          fi
+
+          echo '=== GRADLE ==='
+          if command -v gradle >/dev/null 2>&1; then
+            gradle --version
+          else
+            echo 'ERROR: Gradle command not found. Check the Set up Gradle 8.5 step.'
+            STATUS=1
+          fi
+
+          echo '=== ANDROID SDK ==='
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER=''
+          if [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found. ANDROID_HOME=$SDK"
+            STATUS=1
+          else
+            echo "ANDROID_HOME=$SDK"
+            echo "sdkmanager=$SDKMANAGER"
+            "$SDKMANAGER" --version
+            "$SDKMANAGER" --sdk_root="$SDK" --install \
+              'platform-tools' \
+              'platforms;android-34' \
+              'build-tools;34.0.0'
+            SDK_STATUS=$?
+            if [ "$SDK_STATUS" -ne 0 ]; then
+              echo "ERROR: Android SDK package installation failed with exit code $SDK_STATUS."
+              STATUS=1
+            fi
+          fi
+
+          echo '=== LOCATE GRADLE PROJECT ==='
+          mapfile -t SETTINGS < <(find "$GITHUB_WORKSPACE" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -not -path '*/.git/*' -not -path '*/.gradle/*' -not -path '*/build/*' -print)
+          echo "Settings files found: ${#SETTINGS[@]}"
+          printf '%s\n' "${SETTINGS[@]}"
+          if [ "${#SETTINGS[@]}" -ne 1 ]; then
+            echo 'ERROR: Expected exactly one Gradle settings file.'
+            STATUS=1
+          else
+            PROJECT_DIR="$(dirname "${SETTINGS[0]}")"
+            echo "Project directory: $PROJECT_DIR"
+            if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+              echo 'ERROR: app/build.gradle(.kts) is missing.'
+              STATUS=1
+            fi
+          fi
+
+          echo '=== GRADLE BUILD ==='
+          if [ "$STATUS" -eq 0 ]; then
+            cd "$PROJECT_DIR"
+            gradle --no-daemon :app:assembleDebug --stacktrace --warning-mode all
+            STATUS=$?
+          else
+            echo 'Build not started because one or more prerequisite checks failed.'
+          fi
+
+          if [ "$STATUS" -eq 0 ]; then
+            mkdir -p "$GITHUB_WORKSPACE/out"
+            find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/*' -name '*.apk' -exec cp -v {} "$GITHUB_WORKSPACE/out/" \;
+            if ! find "$GITHUB_WORKSPACE/out" -type f -name '*.apk' -print -quit | grep -q .; then
+              echo 'ERROR: Gradle returned success but no APK was found.'
+              STATUS=1
+            fi
+          fi
+
+          echo "BUILD_EXIT_CODE=$STATUS" | tee -a "$GITHUB_WORKSPACE/diagnostics/report.txt"
+          exit "$STATUS"
+
+      - name: Record final result
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p diagnostics
+          {
+            echo "Java setup outcome: ${{ steps.java.outcome }}"
+            echo "Gradle setup outcome: ${{ steps.gradle_setup.outcome }}"
+            echo "Build step outcome: ${{ steps.build.outcome }}"
+            echo "Workflow job status: ${{ job.status }}"
+          } | tee -a diagnostics/report.txt
+
+      - name: Upload build log and APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbx-build-diagnostics-v3
+          path: |
+            diagnostics/**
+            out/*.apk
+          if-no-files-found: warn
+          retention-days: 14
