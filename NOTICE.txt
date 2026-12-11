@@ -1,0 +1,12 @@
+DBX PoC
+Copyright (c) 2026 Banjarmadu. All rights reserved.
+
+Aplikasi ini memakai pustaka pihak ketiga:
+- Shizuku API (dev.rikka.shizuku) - lisensi Apache License 2.0
+- AndroidX Core KTX - lisensi Apache License 2.0
+
+
+Versi 0.12 RootRoute:
+- Shizuku tetap digunakan sebagai kanal IPC untuk menjalankan UserService.
+- Hak istimewa audio wajib berasal dari backend Root Magisk (UID 0).
+- Backend ADB/shell (UID 2000) tidak diizinkan memulai routing audio.

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_label">DBX PoC (mic bersamaan)</string>
+    <string name="a11y_desc">Layanan kosong milik DBX PoC. Tidak membaca layar dan tidak mengirim data apa pun. Dipakai hanya agar sistem mengizinkan mic DBX tetap hidup saat aplikasi siaran merekam.</string>
+</resources>
