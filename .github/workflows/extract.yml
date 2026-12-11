@@ -1,0 +1,81 @@
+name: Extract DbxPoc ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip rsync
+
+      - name: Extract project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: ZIP tidak ditemukan"
+            exit 1
+          fi
+
+          mkdir -p /tmp/dbxpoc
+
+          unzip -q "$ZIP_FILE" -d /tmp/dbxpoc
+
+          shopt -s dotglob nullglob
+          ITEMS=(/tmp/dbxpoc/*)
+
+          # zip berisi satu folder (dbx-poc/): buang satu lapis folder induk
+          if [ ${#ITEMS[@]} -eq 1 ] && [ -d "${ITEMS[0]}" ]; then
+            rsync -a \
+              --exclude='.github/workflows/***' \
+              "${ITEMS[0]}/" ./
+          else
+            rsync -a \
+              --exclude='.github/workflows/***' \
+              /tmp/dbxpoc/ ./
+          fi
+
+          rm -f "$ZIP_FILE"
+
+      - name: Commit extracted project
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+
+          # Jangan izinkan GITHUB_TOKEN mengubah workflow
+          git reset -q HEAD -- .github/workflows/
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Update DbxPoc dari zip"
+            git push origin main
+            # push oleh GITHUB_TOKEN tidak memicu build otomatis, jadi build dipanggil langsung
+            gh workflow run build.yml --ref main || echo "Gagal memicu build otomatis; jalankan 'Build APK' manual."
+          else
+            echo "Tidak ada perubahan untuk di-commit"
+          fi
